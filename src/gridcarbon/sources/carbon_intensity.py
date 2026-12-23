@@ -58,7 +58,7 @@ class CarbonIntensitySource:
 
     def fetch(self, client: HttpClient, partition: Partition, dataset: str) -> Iterator[RawFetch]:
         url = self._url(dataset, partition)
-        result = client.get(url)
+        result = client.get(url, expect_json=True)
         yield RawFetch(
             source=self.name,
             dataset=dataset,

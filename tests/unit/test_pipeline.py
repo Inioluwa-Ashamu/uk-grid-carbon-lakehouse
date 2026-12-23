@@ -1,5 +1,6 @@
 from datetime import date
 
+import httpx
 import pytest
 import respx
 
@@ -8,7 +9,7 @@ from gridcarbon.audit import AuditLog
 from gridcarbon.bronze import list_bronze
 from gridcarbon.config import Settings
 from gridcarbon.domain import Partition
-from gridcarbon.http import HttpClient
+from gridcarbon.http import FetchError, HttpClient
 from gridcarbon.silver.writer import read_silver
 from gridcarbon.sources import DAILY_DATASETS, source_for_dataset
 
@@ -102,3 +103,15 @@ def test_extract_skips_existing_unless_forced(
     assert sum(r.call_count for r in api_mock.routes) == calls_after_first + 1
     statuses = [(s.run_id, s.status) for s in AuditLog(settings).read()]
     assert statuses == [("r1", "succeeded"), ("r2", "skipped"), ("r3", "succeeded")]
+
+
+@pytest.mark.parametrize("dataset", ["national_intensity", "weather_hourly"])
+def test_non_json_response_never_reaches_bronze(
+    settings: Settings, partition: Partition, dataset: str
+) -> None:
+    source = source_for_dataset(dataset)
+    with respx.mock() as router, HttpClient(settings, sleeper=lambda _s: None) as c:
+        router.get(url__regex=".*").mock(return_value=httpx.Response(200, content=b""))
+        with pytest.raises(FetchError, match="non-JSON body"):
+            pipeline.extract(partition, [dataset], run_id="r1", settings=settings, client=c)
+    assert list_bronze(source, dataset, partition, settings) == []

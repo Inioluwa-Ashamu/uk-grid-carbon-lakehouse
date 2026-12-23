@@ -1,7 +1,8 @@
 """A small, well-behaved HTTP client for public open-data APIs.
 
 Retries with exponential backoff and jitter on transient failures (connection
-errors, timeouts, 429 and 5xx), respects ``Retry-After`` where servers send it,
+errors, timeouts, 429, 5xx and, for JSON endpoints, a 200 whose body is not
+JSON), respects ``Retry-After`` where servers send it,
 never retries on 4xx that will not change (400, 404), and returns the raw body
 bytes alongside a fetch record so bronze can store exactly what came off the
 wire together with its provenance.
@@ -10,6 +11,7 @@ wire together with its provenance.
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 import time
 from dataclasses import dataclass
@@ -66,6 +68,14 @@ def _sleep_for(
     return float(capped * (0.5 + random.random() / 2))  # full jitter, never below half the cap
 
 
+def _is_json(body: bytes) -> bool:
+    try:
+        json.loads(body)
+    except ValueError:  # covers JSONDecodeError and UnicodeDecodeError
+        return False
+    return True
+
+
 class HttpClient:
     """Thin wrapper over ``httpx.Client`` with retry semantics the sources rely on."""
 
@@ -104,7 +114,10 @@ class HttpClient:
             self._sleep(interval - (now - last))
         self._last_request_at[host] = time.monotonic()
 
-    def get(self, url: str, params: dict[str, Any] | None = None) -> FetchResult:
+    def get(
+        self, url: str, params: dict[str, Any] | None = None, *, expect_json: bool = False
+    ) -> FetchResult:
+        """GET with retries. ``expect_json`` treats a 2xx with a non-JSON body as transient."""
         attempts = self.settings.http_max_attempts
         started = time.perf_counter()
         last_error: str = "unknown"
@@ -152,6 +165,26 @@ class HttpClient:
                     f"HTTP {response.status_code}: {response.text[:200]}",
                     response.status_code,
                 )
+
+            if expect_json and not _is_json(response.content):
+                last_error = f"HTTP {response.status_code} with a non-JSON body"
+                log.warning(
+                    "http.invalid_json",
+                    url=str(response.url),
+                    attempt=attempt,
+                    status=response.status_code,
+                    bytes=len(response.content),
+                    content_type=response.headers.get("Content-Type"),
+                    body_start=response.text[:200],
+                )
+                if attempt == attempts:
+                    raise FetchError(
+                        url,
+                        f"gave up after {attempts} attempts: {last_error}",
+                        response.status_code,
+                    )
+                self._sleep(_sleep_for(attempt, self.settings, None))
+                continue
 
             elapsed_ms = int((time.perf_counter() - started) * 1000)
             log.info(

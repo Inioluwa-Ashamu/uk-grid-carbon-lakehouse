@@ -38,6 +38,7 @@ gridcarbon build && gridcarbon load
 | symptom | likely cause | action |
 |---|---|---|
 | `extract_*` fails after 5 attempts with `HTTP 5xx` | upstream outage | let Airflow retry (exponential backoff up to 30 min); the other datasets are unaffected |
+| `extract_*` fails after 5 attempts with `HTTP 200 with a non-JSON body` | upstream returned an empty or HTML page | re-run later; the `http.invalid_json` log line shows the start of the body, and nothing is written to bronze |
 | `transform_*` raises `PartitionQualityError: only N distinct periods` | API returned a thin day (ESO occasionally backfills late) | re-run the extract task later; bronze keeps every fetch and silver uses the latest |
 | `transform_weather_hourly` quarantines all-null hours | Open-Meteo archive lags 2–5 days for final reanalysis | expected for the newest day; the day is complete once re-fetched. `weather_method` in the regional fact tells you which rows were interpolated |
 | `quality_gate` fails on quarantine rate | an upstream schema change | inspect `silver.quarantine` for the day: `gridcarbon query "select reason, count(*) from silver.quarantine where date = '2026-09-01' group by 1"` |
