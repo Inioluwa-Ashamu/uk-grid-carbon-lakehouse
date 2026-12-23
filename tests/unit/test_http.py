@@ -83,3 +83,24 @@ def test_requests_to_same_host_are_throttled(settings: Settings) -> None:
         c.get(URL)
     assert len(sleeps) == 1
     assert 0 < sleeps[0] <= 0.5
+
+
+@respx.mock
+@pytest.mark.parametrize("bad_body", [b"", b"<html>busy</html>", b'{"data": [', b"\xff\xfe\xfa"])
+def test_retries_a_200_that_is_not_json(settings: Settings, bad_body: bytes) -> None:
+    route = respx.get(URL).mock(
+        side_effect=[httpx.Response(200, content=bad_body), httpx.Response(200, json={"ok": 1})]
+    )
+    with _client(settings, []) as c:
+        result = c.get(URL, expect_json=True)
+    assert result.body == httpx.Response(200, json={"ok": 1}).content
+    assert result.attempts == 2
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_gives_up_when_the_body_is_never_json(settings: Settings) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(200, content=b""))
+    with _client(settings, []) as c, pytest.raises(FetchError, match="non-JSON body"):
+        c.get(URL, expect_json=True)
+    assert route.call_count == settings.http_max_attempts

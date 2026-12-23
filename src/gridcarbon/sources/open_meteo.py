@@ -43,7 +43,7 @@ class OpenMeteoSource:
             "timezone": "UTC",
             "wind_speed_unit": "ms",
         }
-        result = client.get(self.settings.open_meteo_base_url, params=params)
+        result = client.get(self.settings.open_meteo_base_url, params=params, expect_json=True)
         yield RawFetch(
             source=self.name,
             dataset=dataset,
